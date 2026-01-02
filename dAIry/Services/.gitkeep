@@ -1,0 +1,8 @@
+# Services Directory
+
+This directory will contain service classes for external integrations and API calls.
+
+Planned services:
+- ClaudeAPIService.swift - Integration with Anthropic Claude API
+- NetworkService.swift - Base networking functionality
+- KeychainService.swift - Secure storage for API keys

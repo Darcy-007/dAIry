@@ -1,0 +1,8 @@
+# Models Directory
+
+This directory will contain data models and Core Data entities for the dAIry app.
+
+Planned models:
+- DailyDataBundle.swift - Model for aggregated daily data
+- ClaudeAPI models (ClaudeRequest, ClaudeResponse, etc.)
+- Error types and enums

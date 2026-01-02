@@ -1,0 +1,375 @@
+import SwiftUI
+import Photos
+import PhotosUI
+import os.log
+
+struct EntryDetailView: View {
+    let entry: DairyEntry
+    
+    @State private var photoImage: UIImage?
+    @State private var isLoadingPhoto = false
+    @State private var photoLoadError: String?
+    @State private var showingShareSheet = false
+    
+    private let logger = Logger(subsystem: "com.dairy.app", category: "EntryDetailView")
+    
+    private var formattedDate: String {
+        guard let date = entry.date else { return "Unknown Date" }
+        let formatter = DateFormatter()
+        formatter.dateStyle = .full
+        formatter.timeStyle = .none
+        return formatter.string(from: date)
+    }
+    
+    private var formattedCreatedAt: String {
+        guard let createdAt = entry.createdAt else { return "" }
+        let formatter = DateFormatter()
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .short
+        return "Generated on \(formatter.string(from: createdAt))"
+    }
+    
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                // Header Section
+                headerSection
+                
+                // Photo Section
+                if entry.photoAssetID != nil {
+                    photoSection
+                }
+                
+                // Stats Section
+                statsSection
+                
+                // Narrative Section
+                narrativeSection
+                
+                Spacer(minLength: 20)
+            }
+            .padding()
+        }
+        .navigationTitle("Diary Entry")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .navigationBarTrailing) {
+                shareButton
+            }
+        }
+        .sheet(isPresented: $showingShareSheet) {
+            ShareSheet(items: shareItems)
+        }
+        .task {
+            await loadPhotoIfNeeded()
+        }
+    }
+    
+    // MARK: - View Components
+    
+    private var headerSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(formattedDate)
+                .font(.title2)
+                .fontWeight(.bold)
+                .foregroundColor(.primary)
+            
+            Text(formattedCreatedAt)
+                .font(.caption)
+                .foregroundColor(.secondary)
+        }
+    }
+    
+    private var photoSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Image(systemName: "photo")
+                    .foregroundColor(.blue)
+                Text("Photo of the Day")
+                    .font(.headline)
+                    .foregroundColor(.primary)
+            }
+            
+            if isLoadingPhoto {
+                PhotoLoadingView()
+            } else if let photoImage = photoImage {
+                PhotoDisplayView(image: photoImage)
+            } else if let error = photoLoadError {
+                PhotoErrorView(error: error)
+            }
+        }
+    }
+    
+    private var statsSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Image(systemName: "chart.bar")
+                    .foregroundColor(.green)
+                Text("Daily Stats")
+                    .font(.headline)
+                    .foregroundColor(.primary)
+            }
+            
+            HStack(spacing: 20) {
+                if entry.stepCount > 0 {
+                    StatItemView(
+                        icon: "figure.walk",
+                        title: "Steps",
+                        value: "\(entry.stepCount)",
+                        color: .green
+                    )
+                }
+                
+                // Add more stats here as they become available
+                Spacer()
+            }
+        }
+    }
+    
+    private var narrativeSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Image(systemName: "text.alignleft")
+                    .foregroundColor(.purple)
+                Text("Your Day")
+                    .font(.headline)
+                    .foregroundColor(.primary)
+            }
+            
+            Text(entry.narrative ?? "No narrative available")
+                .font(.body)
+                .lineSpacing(4)
+                .foregroundColor(.primary)
+                .textSelection(.enabled)
+        }
+    }
+    
+    private var shareButton: some View {
+        Button(action: {
+            showingShareSheet = true
+        }) {
+            Image(systemName: "square.and.arrow.up")
+        }
+    }
+    
+    private var shareItems: [Any] {
+        var items: [Any] = []
+        
+        // Add the narrative text
+        let shareText = """
+        \(formattedDate)
+        
+        \(entry.narrative ?? "")
+        
+        Generated by dAIry
+        """
+        items.append(shareText)
+        
+        // Add the photo if available
+        if let photoImage = photoImage {
+            items.append(photoImage)
+        }
+        
+        return items
+    }
+    
+    // MARK: - Photo Loading
+    
+    private func loadPhotoIfNeeded() async {
+        guard let photoAssetID = entry.photoAssetID else { return }
+        
+        await MainActor.run {
+            isLoadingPhoto = true
+            photoLoadError = nil
+        }
+        
+        do {
+            let image = try await loadPhoto(assetID: photoAssetID)
+            await MainActor.run {
+                self.photoImage = image
+                self.isLoadingPhoto = false
+            }
+            logger.info("Successfully loaded photo for entry")
+        } catch {
+            await MainActor.run {
+                self.photoLoadError = error.localizedDescription
+                self.isLoadingPhoto = false
+            }
+            logger.error("Failed to load photo: \(error.localizedDescription)")
+        }
+    }
+    
+    private func loadPhoto(assetID: String) async throws -> UIImage {
+        return try await withCheckedThrowingContinuation { continuation in
+            let fetchResult = PHAsset.fetchAssets(withLocalIdentifiers: [assetID], options: nil)
+            
+            guard let asset = fetchResult.firstObject else {
+                continuation.resume(throwing: PhotoLoadError.assetNotFound)
+                return
+            }
+            
+            let options = PHImageRequestOptions()
+            options.deliveryMode = .highQualityFormat
+            options.isNetworkAccessAllowed = true
+            options.isSynchronous = false
+            
+            PHImageManager.default().requestImage(
+                for: asset,
+                targetSize: CGSize(width: 400, height: 400),
+                contentMode: .aspectFit,
+                options: options
+            ) { image, info in
+                if let error = info?[PHImageErrorKey] as? Error {
+                    continuation.resume(throwing: error)
+                } else if let image = image {
+                    continuation.resume(returning: image)
+                } else {
+                    continuation.resume(throwing: PhotoLoadError.imageNotAvailable)
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Supporting Views
+
+struct PhotoDisplayView: View {
+    let image: UIImage
+    
+    var body: some View {
+        Image(uiImage: image)
+            .resizable()
+            .aspectRatio(contentMode: .fit)
+            .frame(maxHeight: 300)
+            .cornerRadius(12)
+            .shadow(radius: 4)
+    }
+}
+
+struct PhotoLoadingView: View {
+    var body: some View {
+        RoundedRectangle(cornerRadius: 12)
+            .fill(Color(.systemGray6))
+            .frame(height: 200)
+            .overlay(
+                VStack(spacing: 8) {
+                    ProgressView()
+                    Text("Loading photo...")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+            )
+    }
+}
+
+struct PhotoErrorView: View {
+    let error: String
+    
+    var body: some View {
+        RoundedRectangle(cornerRadius: 12)
+            .fill(Color(.systemGray6))
+            .frame(height: 200)
+            .overlay(
+                VStack(spacing: 8) {
+                    Image(systemName: "photo.badge.exclamationmark")
+                        .font(.title2)
+                        .foregroundColor(.red)
+                    
+                    Text("Photo Unavailable")
+                        .font(.headline)
+                        .foregroundColor(.primary)
+                    
+                    Text(error)
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal)
+                }
+            )
+    }
+}
+
+struct StatItemView: View {
+    let icon: String
+    let title: String
+    let value: String
+    let color: Color
+    
+    var body: some View {
+        VStack(spacing: 4) {
+            HStack(spacing: 4) {
+                Image(systemName: icon)
+                    .foregroundColor(color)
+                    .font(.caption)
+                
+                Text(title)
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            }
+            
+            Text(value)
+                .font(.title3)
+                .fontWeight(.semibold)
+                .foregroundColor(.primary)
+        }
+    }
+}
+
+// MARK: - Share Sheet
+
+struct ShareSheet: UIViewControllerRepresentable {
+    let items: [Any]
+    
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        let controller = UIActivityViewController(activityItems: items, applicationActivities: nil)
+        return controller
+    }
+    
+    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {
+        // No updates needed
+    }
+}
+
+// MARK: - Errors
+
+enum PhotoLoadError: LocalizedError {
+    case assetNotFound
+    case imageNotAvailable
+    
+    var errorDescription: String? {
+        switch self {
+        case .assetNotFound:
+            return "Photo asset not found"
+        case .imageNotAvailable:
+            return "Image could not be loaded"
+        }
+    }
+}
+
+// MARK: - Preview
+
+struct EntryDetailView_Previews: PreviewProvider {
+    static var previews: some View {
+        let context = PersistenceController.preview.container.viewContext
+        
+        let sampleEntry = DairyEntry(context: context)
+        sampleEntry.date = Date()
+        sampleEntry.narrative = """
+        Today was an absolutely wonderful day filled with meaningful activities and connections. I started my morning with a refreshing walk through the local park, where I encountered the most beautiful sunrise painting the sky in shades of orange and pink.
+        
+        The afternoon brought an unexpected lunch with old friends at that cozy café downtown. We spent hours catching up, sharing stories, and laughing about old memories. It's amazing how some friendships can pick up right where they left off, no matter how much time has passed.
+        
+        Later in the evening, I dedicated some time to reading that book I've been meaning to finish. There's something incredibly peaceful about getting lost in a good story, especially when accompanied by a warm cup of tea and the gentle sound of rain against the windows.
+        
+        The day concluded with a sense of gratitude for these simple yet profound moments that make life truly meaningful.
+        """
+        sampleEntry.stepCount = 8542
+        sampleEntry.photoAssetID = "sample-photo-id"
+        sampleEntry.createdAt = Date()
+        
+        return NavigationView {
+            EntryDetailView(entry: sampleEntry)
+        }
+        .previewDisplayName("Entry Detail")
+    }
+}

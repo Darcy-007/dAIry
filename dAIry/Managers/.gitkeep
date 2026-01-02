@@ -1,0 +1,16 @@
+# Managers Directory
+
+This directory will contain manager classes for coordinating app functionality.
+
+Planned managers:
+- DataCollectionManager.swift - Orchestrates data collection from all sources
+- PermissionManager.swift - Handles all app permissions
+- NotificationManager.swift - Manages push notifications
+- BackgroundTaskManager.swift - Handles background processing
+- EntryStorageManager.swift - Core Data operations for diary entries
+
+Data Collectors:
+- PhotosDataCollector.swift - Photos Framework integration
+- HealthDataCollector.swift - HealthKit integration  
+- LocationDataCollector.swift - Core Location integration
+- TransactionDataCollector.swift - PassKit/Apple Pay integration
